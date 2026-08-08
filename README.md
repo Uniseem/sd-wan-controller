@@ -37,7 +37,7 @@
 在一台 agent 能访问到的机器上装控制机：
 
 ```bash
-sudo bash scripts/install-control.sh --public-url https://YOUR_PUBLIC_IP:8443
+sudo bash scripts/install-control.sh --public-url http://YOUR_PUBLIC_IP:14301
 ```
 
 打开控制台 → 点 **Add node** → 把生成的一行命令贴到新机器上执行。
@@ -66,12 +66,12 @@ sudo bash scripts/install-control.sh --public-url https://YOUR_PUBLIC_IP:8443
 
 | 端口 | 用途 |
 |---|---|
-| TCP 8443 | 控制机 HTTPS（控制台 + agent 控制面） |
+| TCP 14301 | 控制机 HTTP（控制台 + agent 控制面） |
 | UDP 51820–52820 | WireGuard。**只有作为监听方的节点需要放行入站** |
 
-控制机证书是自签的，agent 用**指纹钉扎**校验（不用 CA、不用 mTLS）。
-因此**不能在 agent 端口前面放反向代理**——任何终止 TLS 的东西都会换掉证书，
-所有 agent 都会拒绝连接。浏览器首次访问会警告，属正常。
+默认控制面是普通 HTTP，直接访问 `http://IP:14301`。它没有证书、指纹或反代
+要求，但在不可信公网会暴露 Token 与配置；需要防窃听时可显式使用 HTTPS，agent
+会对控制机证书做指纹钉扎。
 
 ## 测试
 

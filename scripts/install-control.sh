@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Install the controller on a machine that agents can reach.
 #
-#   sudo bash install-control.sh --public-url https://YOUR_IP:8443
+#   sudo bash install-control.sh --public-url http://YOUR_IP:14301
 #
 # The password is prompted for unless SDWAN_ADMIN_PASSWORD is set, so it never
 # appears in the process table or the shell history.
 set -euo pipefail
 
-PUBLIC_URL=""; LISTEN=":8443"; SRC_DIR=""
+PUBLIC_URL=""; LISTEN=":14301"; SRC_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --public-url) PUBLIC_URL="$2"; shift 2 ;;
@@ -20,12 +20,10 @@ done
 [[ "$(id -u)" == "0" ]] || { echo "run as root" >&2; exit 1; }
 if [[ -z "$PUBLIC_URL" ]]; then
   echo "--public-url is required." >&2
-  echo "It must be the https address agents will actually dial, e.g. https://198.51.100.7:8443," >&2
-  echo "and it goes into the certificate agents pin. Do not point it at a reverse proxy:" >&2
-  echo "anything that terminates TLS replaces the certificate and every agent will refuse it." >&2
+  echo "It must be the http address agents will actually dial, e.g. http://198.51.100.7:14301." >&2
   exit 2
 fi
-[[ "$PUBLIC_URL" == https://* ]] || { echo "--public-url must start with https://" >&2; exit 2; }
+[[ "$PUBLIC_URL" == http://* || "$PUBLIC_URL" == https://* ]] || { echo "--public-url must start with http:// or https://" >&2; exit 2; }
 
 SRC_DIR="${SRC_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd || true)}"
 for b in sdwan-control sdwan-agent; do
@@ -84,12 +82,10 @@ cat <<EOF
 Controller is up.
 
   console      $PUBLIC_URL
-  fingerprint  $(sdwan-control fingerprint --data-dir /var/lib/sdwan-control)
-
 Open the console, sign in, and use "Add node" to get the one-line command for
 each new machine. Allow inbound TCP ${PORT} for the control plane, and inbound
 UDP 51820-52820 on any node that will be the listening end of a fiber.
 
-Your browser will warn about the self-signed certificate the first time. That is
-expected: agents verify it by fingerprint rather than by a certificate authority.
+HTTP mode has no certificate or browser warning. If you choose https:// in the
+public URL, generated agents pin the controller certificate instead.
 EOF

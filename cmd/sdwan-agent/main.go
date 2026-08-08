@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/FengYuchen1314/sd-wan/internal/agent"
 )
@@ -34,7 +35,7 @@ func main() {
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
-  sdwan-agent join --controller URL --fingerprint HEX --token TOKEN --name NAME
+  sdwan-agent join --controller URL [--fingerprint HEX] --token TOKEN --name NAME
   sdwan-agent run
 `)
 	os.Exit(2)
@@ -42,17 +43,20 @@ func usage() {
 
 func join(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ExitOnError)
-	controller := fs.String("controller", "", "controller URL, e.g. https://198.51.100.7:8443")
-	fingerprint := fs.String("fingerprint", "", "controller certificate SHA-256 fingerprint")
+	controller := fs.String("controller", "", "controller URL, e.g. http://198.51.100.7:14301")
+	fingerprint := fs.String("fingerprint", "", "optional HTTPS controller certificate SHA-256 fingerprint")
 	token := fs.String("token", "", "one-time join token from the console")
 	name := fs.String("name", "", "name for this node")
 	dir := fs.String("dir", defaultDir, "state directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *controller == "" || *fingerprint == "" || *token == "" || *name == "" {
+	if *controller == "" || *token == "" || *name == "" {
 		fs.Usage()
-		return fmt.Errorf("controller, fingerprint, token and name are all required")
+		return fmt.Errorf("controller, token and name are all required")
+	}
+	if strings.HasPrefix(*controller, "https://") && *fingerprint == "" {
+		return fmt.Errorf("--fingerprint is required when controller uses https")
 	}
 	id, err := agent.Join(*dir, *controller, *fingerprint, *token, *name)
 	if err != nil {

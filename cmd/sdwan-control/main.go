@@ -44,8 +44,8 @@ func main() {
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
-  sdwan-control init --public-url https://HOST:8443 [--password PW]
-  sdwan-control run  [--listen :8443] [--public-url URL]
+  sdwan-control init --public-url http://HOST:14301 [--password PW]
+  sdwan-control run  [--listen :14301] [--public-url URL]
   sdwan-control fingerprint
 `)
 	os.Exit(2)
@@ -61,17 +61,17 @@ func openStore(dir string) (*store.Store, error) {
 func initialize(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	dir := fs.String("data-dir", defaultDir, "data directory")
-	publicURL := fs.String("public-url", "", "URL agents will use, e.g. https://198.51.100.7:8443")
+	publicURL := fs.String("public-url", "", "URL agents will use, e.g. http://198.51.100.7:14301")
 	password := fs.String("password", "", "admin password (prompted if omitted)")
-	listen := fs.String("listen", ":8443", "listen address")
+	listen := fs.String("listen", ":14301", "listen address")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *publicURL == "" {
-		return fmt.Errorf("--public-url is required: it is baked into the certificate agents pin")
+		return fmt.Errorf("--public-url is required")
 	}
-	if strings.HasPrefix(*publicURL, "http://") {
-		return fmt.Errorf("--public-url must be https; agents pin the controller's certificate")
+	if !strings.HasPrefix(*publicURL, "http://") && !strings.HasPrefix(*publicURL, "https://") {
+		return fmt.Errorf("--public-url must start with http:// or https://")
 	}
 
 	pw := *password
@@ -109,9 +109,10 @@ func initialize(args []string) error {
 	}
 	fmt.Printf("controller initialised\n\n")
 	fmt.Printf("  console      %s\n", *publicURL)
-	fmt.Printf("  fingerprint  %s\n\n", srv.Fingerprint())
-	fmt.Printf("The fingerprint is how agents recognise this controller. It is included\n")
-	fmt.Printf("automatically in the join command the console generates.\n")
+	if fp := srv.Fingerprint(); fp != "" {
+		fmt.Printf("  fingerprint  %s\n\n", fp)
+		fmt.Printf("HTTPS mode pins this certificate in generated join commands.\n")
+	}
 	return nil
 }
 
@@ -131,7 +132,7 @@ func run(args []string) error {
 	defer s.Close()
 
 	if *listen == "" {
-		*listen = s.GetOr("listen", ":8443")
+		*listen = s.GetOr("listen", ":14301")
 	}
 	if *publicURL == "" {
 		*publicURL = s.GetOr("public_url", "")
@@ -164,7 +165,7 @@ func fingerprint(args []string) error {
 	}
 	defer s.Close()
 	srv, err := controlserver.New(controlserver.Config{
-		DataDir: *dir, PublicURL: s.GetOr("public_url", "https://localhost:8443"),
+		DataDir: *dir, PublicURL: s.GetOr("public_url", "http://localhost:14301"),
 	}, s)
 	if err != nil {
 		return err

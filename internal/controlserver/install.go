@@ -22,8 +22,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n "$CONTROLLER" && -n "$FINGERPRINT" && -n "$TOKEN" ]] || {
-  echo "usage: install-agent.sh --controller URL --fingerprint HEX --token TOKEN [--name NAME]" >&2
+[[ -n "$CONTROLLER" && -n "$TOKEN" ]] || {
+  echo "usage: install-agent.sh --controller URL [--fingerprint HEX] --token TOKEN [--name NAME]" >&2
   exit 2
 }
 [[ "$(id -u)" == "0" ]] || { echo "run as root" >&2; exit 1; }
@@ -38,16 +38,14 @@ DATA=/var/lib/sdwan-agent
 install -d -m 0700 "$DATA"
 
 echo "==> downloading agent"
-# The controller's certificate is self-signed and pinned by fingerprint, not by
-# a certificate authority, so curl is told not to apply its own chain checks;
-# the agent verifies the pin itself on every connection afterwards.
 curl -fsSLk "$CONTROLLER/download/sdwan-agent?arch=$ARCH" -o /usr/local/bin/sdwan-agent.new
 chmod 0755 /usr/local/bin/sdwan-agent.new
 mv /usr/local/bin/sdwan-agent.new /usr/local/bin/sdwan-agent
 
 echo "==> registering with the controller"
-/usr/local/bin/sdwan-agent join \
-  --controller "$CONTROLLER" --fingerprint "$FINGERPRINT" --token "$TOKEN" --name "$NAME"
+JOIN_ARGS=(--controller "$CONTROLLER" --token "$TOKEN" --name "$NAME")
+[[ -n "$FINGERPRINT" ]] && JOIN_ARGS+=(--fingerprint "$FINGERPRINT")
+/usr/local/bin/sdwan-agent join "${JOIN_ARGS[@]}"
 
 echo "==> installing service"
 cat >/etc/systemd/system/sdwan-agent.service <<'UNIT'

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"golang.zx2c4.com/wireguard/device"
@@ -80,7 +81,7 @@ func New(dir string) (*Agent, error) {
 	return &Agent{
 		dir:     dir,
 		id:      id,
-		client:  pinnedClient(id.Fingerprint),
+		client:  controllerClient(id.Controller, id.Fingerprint),
 		devices: map[string]*wgdev.Device{},
 		applied: map[string]state.Link{},
 		rtt:     map[string]*ewma{},
@@ -105,7 +106,7 @@ func Join(dir, controller, fingerprint, token, name string) (Identity, error) {
 	if err != nil {
 		return Identity{}, fmt.Errorf("encode join request: %w", err)
 	}
-	resp, err := pinnedClient(fingerprint).Post(controller+"/api/v1/join", "application/json", bytes.NewReader(body))
+	resp, err := controllerClient(controller, fingerprint).Post(controller+"/api/v1/join", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return Identity{}, fmt.Errorf("reach controller at %s: %w", controller, err)
 	}
@@ -377,6 +378,17 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 }
 
 // ---------------------------------------------------------------- transport
+
+// controllerClient selects the deliberately simple HTTP control plane, or the
+// optional HTTPS mode. HTTP is the default product mode: it makes a controller
+// an ordinary IP:port service with no certificate or reverse-proxy machinery.
+// HTTPS remains available when an operator wants certificate pinning.
+func controllerClient(controller, fingerprint string) *http.Client {
+	if strings.HasPrefix(strings.ToLower(controller), "http://") {
+		return &http.Client{Timeout: 20 * time.Second}
+	}
+	return pinnedClient(fingerprint)
+}
 
 // pinnedClient trusts exactly one certificate, identified by its SHA-256
 // fingerprint. Chain verification is switched off because there is no chain --

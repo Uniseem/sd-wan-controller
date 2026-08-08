@@ -24,8 +24,8 @@ var webFS embed.FS
 // Config is everything the controller needs that is not in the database.
 type Config struct {
 	DataDir    string
-	Listen     string // ":8443"
-	PublicURL  string // https://host:8443 -- what agents dial
+	Listen     string // ":14301"
+	PublicURL  string // http://host:14301 or optional https://host:port
 	AgentBin   string // optional path to the agent binary to serve to new nodes
 	RecompileP time.Duration
 }
@@ -37,6 +37,7 @@ type Server struct {
 	sessions    *sessions
 	fingerprint string
 	cert        tls.Certificate
+	useTLS      bool
 }
 
 func New(cfg Config, s *store.Store) (*Server, error) {
@@ -47,16 +48,20 @@ func New(cfg Config, s *store.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	host := cfg.PublicURL
-	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
-	if h, _, ok := strings.Cut(host, ":"); ok {
-		host = h
+	useTLS := strings.HasPrefix(strings.ToLower(cfg.PublicURL), "https://")
+	var cert tls.Certificate
+	var fp string
+	if useTLS {
+		host := strings.TrimPrefix(cfg.PublicURL, "https://")
+		if h, _, ok := strings.Cut(host, ":"); ok {
+			host = h
+		}
+		cert, fp, err = loadOrCreateCert(cfg.DataDir, host)
+		if err != nil {
+			return nil, err
+		}
 	}
-	cert, fp, err := loadOrCreateCert(cfg.DataDir, host)
-	if err != nil {
-		return nil, err
-	}
-	return &Server{cfg: cfg, store: s, ctl: ctl, sessions: newSessions(), fingerprint: fp, cert: cert}, nil
+	return &Server{cfg: cfg, store: s, ctl: ctl, sessions: newSessions(), fingerprint: fp, cert: cert, useTLS: useTLS}, nil
 }
 
 func (s *Server) Fingerprint() string { return s.fingerprint }
@@ -76,10 +81,17 @@ func (s *Server) Run() error {
 	srv := &http.Server{
 		Addr:              listenAddr(s.cfg.Listen),
 		Handler:           s.routes(),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{s.cert}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("control plane on %s (fingerprint %s)", s.cfg.Listen, s.fingerprint)
+	if !s.useTLS {
+		log.Printf("HTTP control plane on %s", s.cfg.Listen)
+		if err := srv.ListenAndServe(); err != nil {
+			return fmt.Errorf("serve: %w", err)
+		}
+		return nil
+	}
+	srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{s.cert}, MinVersion: tls.VersionTLS12}
+	log.Printf("HTTPS control plane on %s (fingerprint %s)", s.cfg.Listen, s.fingerprint)
 	if err := srv.ListenAndServeTLS("", ""); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -322,12 +334,16 @@ func (s *Server) handleJoinToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	command := fmt.Sprintf(
+		"curl -fsSLk %s/install-agent.sh | sudo bash -s -- --controller %s --token %s --name NODE_NAME",
+		s.cfg.PublicURL, s.cfg.PublicURL, token)
+	if s.useTLS {
+		command += " --fingerprint " + s.fingerprint
+	}
 	respond(w, map[string]any{
 		"token":   token,
 		"expires": time.Now().Add(joinTokenTTL).Format(time.RFC3339),
-		"command": fmt.Sprintf(
-			"curl -fsSLk %s/install-agent.sh | sudo bash -s -- --controller %s --fingerprint %s --token %s --name NODE_NAME",
-			s.cfg.PublicURL, s.cfg.PublicURL, s.fingerprint, token),
+		"command": command,
 	})
 }
 
@@ -529,7 +545,7 @@ func bearer(r *http.Request) (string, bool) {
 
 func listenAddr(addr string) string {
 	if addr == "" {
-		return ":8443"
+		return ":14301"
 	}
 	return addr
 }

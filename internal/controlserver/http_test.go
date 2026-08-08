@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/FengYuchen1314/sd-wan/internal/store"
@@ -149,5 +151,35 @@ func TestConsoleNeedsAuthentication(t *testing.T) {
 	srv.routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated console request returned %d, want 401", rec.Code)
+	}
+}
+
+func TestHTTPModeNeedsNoCertificateOrFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := SetAdminPassword(s, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{DataDir: dir, Listen: ":0", PublicURL: "http://198.51.100.7:14301"}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.useTLS || srv.Fingerprint() != "" {
+		t.Fatalf("HTTP server unexpectedly enabled TLS: tls=%v fingerprint=%q", srv.useTLS, srv.Fingerprint())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "controller.crt")); !os.IsNotExist(err) {
+		t.Fatalf("HTTP mode should not create a certificate, stat err=%v", err)
+	}
+	code, body := do(t, srv, http.MethodPost, "/api/admin/join-token", nil)
+	if code != http.StatusOK {
+		t.Fatalf("join token: %d %v", code, body)
+	}
+	command, _ := body["command"].(string)
+	if strings.Contains(command, "--fingerprint") || !strings.Contains(command, "http://198.51.100.7:14301") {
+		t.Errorf("HTTP join command = %q", command)
 	}
 }
