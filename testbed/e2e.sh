@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test of the real system: the actual controller binary, the actual
-# agent binary, the real HTTPS control plane with certificate pinning, and the
+# agent binary, either HTTP control plane or optional HTTPS certificate pinning, and the
 # real routing compiler -- all inside unprivileged namespaces on one laptop.
 #
 #   ctl 100.0.0.1        controller (console + API + compiler + database)
@@ -24,7 +24,13 @@ AGENT="$REPO/bin/sdwan-agent"
 NETLAB="$REPO/bin/netlab"
 LAB="${LAB_DIR:-/tmp/sdwan-e2e}"
 ADMIN_PW="testbed-password-1"
-CTL_URL="https://100.0.0.1:8443"
+CONTROL_SCHEME="${CONTROL_SCHEME:-https}"
+case "$CONTROL_SCHEME" in
+    https) CONTROL_PORT=8443 ;;
+    http)  CONTROL_PORT=14301 ;;
+    *) echo "CONTROL_SCHEME must be http or https" >&2; exit 2 ;;
+esac
+CTL_URL="$CONTROL_SCHEME://100.0.0.1:$CONTROL_PORT"
 NODES=(A B C D)
 declare -A UNDERLAY=([A]=10 [B]=20 [C]=30 [D]=40)
 
@@ -34,7 +40,7 @@ if [[ "${IN_LAB_NS:-}" != "1" ]]; then
     done
     rm -rf "$LAB"
     exec unshare -Urnm --pid --fork --mount-proc --propagation private \
-        env IN_LAB_NS=1 LAB_DIR="$LAB" "$0" "$@"
+        env IN_LAB_NS=1 LAB_DIR="$LAB" CONTROL_SCHEME="$CONTROL_SCHEME" "$0" "$@"
 fi
 
 PASS=0; FAIL=0
@@ -128,17 +134,21 @@ nx A ping -c1 -W2 100.0.0.1 >/dev/null 2>&1 \
 
 step "controller: init and start"
 mkdir -p "$LAB/ctl"
-init_out=$(nx ctl "$CTLBIN" init --data-dir "$LAB/ctl" --public-url "$CTL_URL" --password "$ADMIN_PW" 2>&1)
+init_out=$(nx ctl "$CTLBIN" init --data-dir "$LAB/ctl" --listen ":$CONTROL_PORT" --public-url "$CTL_URL" --password "$ADMIN_PW" 2>&1)
 FP=$(grep -o 'fingerprint  [0-9a-f]*' <<<"$init_out" | awk '{print $2}')
-[[ -n "$FP" ]] && ok "initialised, certificate fingerprint ${FP:0:16}…" || bad "init failed" "$init_out"
+if [[ "$CONTROL_SCHEME" == https ]]; then
+    [[ -n "$FP" ]] && ok "initialised, certificate fingerprint ${FP:0:16}…" || bad "init failed" "$init_out"
+else
+    [[ -z "$FP" && ! -e "$LAB/ctl/controller.crt" ]] && ok "initialised in HTTP mode without a certificate" || bad "HTTP init unexpectedly created TLS state" "$init_out"
+fi
 
-nx ctl "$CTLBIN" run --data-dir "$LAB/ctl" >"$LAB/ctl.log" 2>&1 &
+nx ctl "$CTLBIN" run --data-dir "$LAB/ctl" --listen ":$CONTROL_PORT" >"$LAB/ctl.log" 2>&1 &
 for i in $(seq 30); do
     nx ctl wget -q -O /dev/null --no-check-certificate "$CTL_URL/healthz" 2>/dev/null && break
     sleep 0.3
 done
 nx ctl wget -q -O - --no-check-certificate "$CTL_URL/healthz" 2>/dev/null | grep -q ok \
-    && ok "control plane is serving HTTPS" || bad "controller did not come up" "$(tail -5 "$LAB/ctl.log")"
+    && ok "control plane is serving ${CONTROL_SCHEME^^}" || bad "controller did not come up" "$(tail -5 "$LAB/ctl.log")"
 
 # ---------------------------------------------------------------- enrolment
 
@@ -162,13 +172,18 @@ if nx A "$AGENT" join --dir "$LAB/replay2" --controller "$CTL_URL" --fingerprint
 then bad "the same join token worked twice"
 else ok "a second use of the same token is refused"; fi
 
-step "enrolment: a wrong certificate fingerprint is refused"
-tok=$(api POST /api/admin/join-token | jget "['token']")
-if nx A "$AGENT" join --dir "$LAB/badfp" --controller "$CTL_URL" \
-      --fingerprint "0000000000000000000000000000000000000000000000000000000000000000" \
-      --token "$tok" --name badfp >/dev/null 2>&1
-then bad "the agent accepted an unpinned controller"
-else ok "pinning rejects a controller with the wrong certificate"; fi
+if [[ "$CONTROL_SCHEME" == https ]]; then
+    step "enrolment: a wrong certificate fingerprint is refused"
+    tok=$(api POST /api/admin/join-token | jget "['token']")
+    if nx A "$AGENT" join --dir "$LAB/badfp" --controller "$CTL_URL" \
+          --fingerprint "0000000000000000000000000000000000000000000000000000000000000000" \
+          --token "$tok" --name badfp >/dev/null 2>&1
+    then bad "the agent accepted an unpinned controller"
+    else ok "pinning rejects a controller with the wrong certificate"; fi
+else
+    step "enrolment: HTTP mode has no certificate pin"
+    ok "HTTP join deliberately needs no certificate fingerprint"
+fi
 
 step "agents: start"
 for n in "${NODES[@]}"; do

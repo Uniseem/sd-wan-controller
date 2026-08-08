@@ -79,6 +79,12 @@ sudo bash scripts/install-control.sh --public-url http://YOUR_PUBLIC_IP:14301
 
 ```bash
 ./scripts/build.sh && go test ./... && bash testbed/lab.sh && bash testbed/e2e.sh
+
+# 可选 HTTPS 兼容模式（默认 e2e 即为 HTTPS）
+CONTROL_SCHEME=https bash testbed/e2e.sh
+
+# 默认 HTTP 控制面
+CONTROL_SCHEME=http bash testbed/e2e.sh
 ```
 
 - `go test ./...` — 路由编译器（含环路拒绝、阻尼、确定性）、控制机、HTTP 层
@@ -89,6 +95,7 @@ sudo bash scripts/install-control.sh --public-url http://YOUR_PUBLIC_IP:14301
   入网、令牌防重放、指纹钉扎、任意两点可达、自动选低延迟路径、手动钉路径、
   环路拒绝、大流量、节点死亡后重路由、删链路，以及真实 nftables MASQUERADE
   下的 NAT 节点加入、单向握手、roaming endpoint 学习和错误方向链路拒绝
+  （同一套测试可在 HTTP 与 HTTPS/指纹钉扎两种控制面模式下执行）
 
 ## 进程
 
