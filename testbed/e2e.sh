@@ -154,10 +154,10 @@ nx ctl wget -q -O - --no-check-certificate "$CTL_URL/healthz" 2>/dev/null | grep
 
 step "enrolment: each node joins with a one-time token"
 for n in "${NODES[@]}"; do
-    tok=$(api POST /api/admin/join-token | jget "['token']")
+    tok=$(api POST /api/admin/join-token '{"listen_ports":"51820-51999"}' | jget "['token']")
     if [[ -z "$tok" ]]; then bad "$n: could not mint a join token"; continue; fi
     out=$(nx "$n" "$AGENT" join --dir "$LAB/$n" --controller "$CTL_URL" \
-            --fingerprint "$FP" --token "$tok" --name "$n" 2>&1)
+            --fingerprint "$FP" --token "$tok" --listen-ports 51820-51999 --name "$n" 2>&1)
     if grep -q "joined as" <<<"$out"; then
         ok "$n joined as $(grep -o 'overlay address [0-9./]*' <<<"$out" | awk '{print $3}')"
     else
@@ -166,18 +166,18 @@ for n in "${NODES[@]}"; do
 done
 
 step "enrolment: a used token cannot be replayed"
-tok=$(api POST /api/admin/join-token | jget "['token']")
-nx A "$AGENT" join --dir "$LAB/replay1" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --name replay1 >/dev/null 2>&1
-if nx A "$AGENT" join --dir "$LAB/replay2" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --name replay2 >/dev/null 2>&1
+tok=$(api POST /api/admin/join-token '{"listen_ports":"51820-51999"}' | jget "['token']")
+nx A "$AGENT" join --dir "$LAB/replay1" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --listen-ports 51820-51999 --name replay1 >/dev/null 2>&1
+if nx A "$AGENT" join --dir "$LAB/replay2" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --listen-ports 51820-51999 --name replay2 >/dev/null 2>&1
 then bad "the same join token worked twice"
 else ok "a second use of the same token is refused"; fi
 
 if [[ "$CONTROL_SCHEME" == https ]]; then
     step "enrolment: a wrong certificate fingerprint is refused"
-    tok=$(api POST /api/admin/join-token | jget "['token']")
+    tok=$(api POST /api/admin/join-token '{"listen_ports":"51820-51999"}' | jget "['token']")
     if nx A "$AGENT" join --dir "$LAB/badfp" --controller "$CTL_URL" \
           --fingerprint "0000000000000000000000000000000000000000000000000000000000000000" \
-          --token "$tok" --name badfp >/dev/null 2>&1
+          --token "$tok" --listen-ports 51820-51999 --name badfp >/dev/null 2>&1
     then bad "the agent accepted an unpinned controller"
     else ok "pinning rejects a controller with the wrong certificate"; fi
 else
@@ -316,8 +316,8 @@ else
 fi
 
 step "NAT: E joins and is given a fiber, as the initiator"
-tok=$(api POST /api/admin/join-token | jget "['token']")
-out=$(nx E "$AGENT" join --dir "$LAB/E" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --name E 2>&1)
+tok=$(api POST /api/admin/join-token '{"listen_ports":"51820-51999"}' | jget "['token']")
+out=$(nx E "$AGENT" join --dir "$LAB/E" --controller "$CTL_URL" --fingerprint "$FP" --token "$tok" --listen-ports 51820-51999 --name E 2>&1)
 grep -q "joined as" <<<"$out" && ok "E joined from behind NAT" || bad "E failed to join" "$out"
 nx E "$AGENT" run --dir "$LAB/E" >"$LAB/E.log" 2>&1 &
 sleep 3

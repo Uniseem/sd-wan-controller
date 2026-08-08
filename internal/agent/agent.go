@@ -91,7 +91,7 @@ func New(dir string) (*Agent, error) {
 
 // Join enrolls a brand-new node: generate a keypair locally, hand the public
 // half to the controller with the one-time token, and store what comes back.
-func Join(dir, controller, fingerprint, token, name string) (Identity, error) {
+func Join(dir, controller, fingerprint, token, name, listenPorts string) (Identity, error) {
 	priv, pub, err := wgdev.GenerateKeypair()
 	if err != nil {
 		return Identity{}, err
@@ -102,7 +102,7 @@ func Join(dir, controller, fingerprint, token, name string) (Identity, error) {
 		Controller:  controller,
 		Fingerprint: fingerprint,
 	}
-	body, err := json.Marshal(api.JoinRequest{Token: token, Name: name, PublicKey: pub.Hex()})
+	body, err := json.Marshal(api.JoinRequest{Token: token, Name: name, PublicKey: pub.Hex(), ListenPorts: listenPorts})
 	if err != nil {
 		return Identity{}, fmt.Errorf("encode join request: %w", err)
 	}

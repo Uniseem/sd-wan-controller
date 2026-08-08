@@ -282,7 +282,9 @@ function hopPeer(nodeId, linkId) {
 // ---- actions -----------------------------------------------------------
 async function newToken() {
   try {
-    const t = await call('POST', '/api/admin/join-token');
+    const listenPorts = prompt('Inbound UDP port or range for this node (for example 51820-51899):', '51820-51899');
+    if (!listenPorts) return;
+    const t = await call('POST', '/api/admin/join-token', {listen_ports: listenPorts.trim()});
     document.getElementById('joinBox').innerHTML =
       `<section><h2>Run this on the new node</h2>
        <p class="muted">Valid once, for 15 minutes. Replace NODE_NAME.</p>

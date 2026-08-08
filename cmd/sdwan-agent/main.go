@@ -47,18 +47,19 @@ func join(args []string) error {
 	fingerprint := fs.String("fingerprint", "", "optional HTTPS controller certificate SHA-256 fingerprint")
 	token := fs.String("token", "", "one-time join token from the console")
 	name := fs.String("name", "", "name for this node")
+	listenPorts := fs.String("listen-ports", "", "inbound UDP port or range, e.g. 51820-51899")
 	dir := fs.String("dir", defaultDir, "state directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *controller == "" || *token == "" || *name == "" {
+	if *controller == "" || *token == "" || *name == "" || *listenPorts == "" {
 		fs.Usage()
-		return fmt.Errorf("controller, token and name are all required")
+		return fmt.Errorf("controller, token, name and listen-ports are all required")
 	}
 	if strings.HasPrefix(*controller, "https://") && *fingerprint == "" {
 		return fmt.Errorf("--fingerprint is required when controller uses https")
 	}
-	id, err := agent.Join(*dir, *controller, *fingerprint, *token, *name)
+	id, err := agent.Join(*dir, *controller, *fingerprint, *token, *name, *listenPorts)
 	if err != nil {
 		return err
 	}

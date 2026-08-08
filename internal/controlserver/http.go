@@ -140,7 +140,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "name and public_key are required")
 		return
 	}
-	node, token, err := s.ctl.JoinNode(req.Token, req.Name, req.PublicKey)
+	node, token, err := s.ctl.JoinNodeWithPorts(req.Token, req.Name, req.PublicKey, req.ListenPorts)
 	if err != nil {
 		fail(w, http.StatusUnauthorized, err.Error())
 		return
@@ -325,6 +325,16 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJoinToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ListenPorts string `json:"listen_ports"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if _, _, err := parsePortRange(req.ListenPorts); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	token, hash, err := newToken()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -335,8 +345,8 @@ func (s *Server) handleJoinToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	command := fmt.Sprintf(
-		"curl -fsSLk %s/install-agent.sh | sudo bash -s -- --controller %s --token %s --name NODE_NAME",
-		s.cfg.PublicURL, s.cfg.PublicURL, token)
+		"curl -fsSLk %s/install-agent.sh | sudo bash -s -- --controller %s --token %s --name NODE_NAME --listen-ports %s",
+		s.cfg.PublicURL, s.cfg.PublicURL, token, req.ListenPorts)
 	if s.useTLS {
 		command += " --fingerprint " + s.fingerprint
 	}

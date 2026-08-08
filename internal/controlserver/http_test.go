@@ -174,12 +174,12 @@ func TestHTTPModeNeedsNoCertificateOrFingerprint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "controller.crt")); !os.IsNotExist(err) {
 		t.Fatalf("HTTP mode should not create a certificate, stat err=%v", err)
 	}
-	code, body := do(t, srv, http.MethodPost, "/api/admin/join-token", nil)
+	code, body := do(t, srv, http.MethodPost, "/api/admin/join-token", map[string]string{"listen_ports": "51820-51899"})
 	if code != http.StatusOK {
 		t.Fatalf("join token: %d %v", code, body)
 	}
 	command, _ := body["command"].(string)
-	if strings.Contains(command, "--fingerprint") || !strings.Contains(command, "http://198.51.100.7:14301") {
+	if strings.Contains(command, "--fingerprint") || !strings.Contains(command, "http://198.51.100.7:14301") || !strings.Contains(command, "--listen-ports 51820-51899") {
 		t.Errorf("HTTP join command = %q", command)
 	}
 }

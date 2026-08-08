@@ -12,18 +12,19 @@ package controlserver
 const installScript = `#!/usr/bin/env bash
 set -euo pipefail
 
-CONTROLLER=""; FINGERPRINT=""; TOKEN=""; NAME="$(hostname -s 2>/dev/null || echo node)"
+CONTROLLER=""; FINGERPRINT=""; TOKEN=""; LISTEN_PORTS=""; NAME="$(hostname -s 2>/dev/null || echo node)"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --controller)  CONTROLLER="$2"; shift 2 ;;
     --fingerprint) FINGERPRINT="$2"; shift 2 ;;
     --token)       TOKEN="$2"; shift 2 ;;
+	--listen-ports) LISTEN_PORTS="$2"; shift 2 ;;
     --name)        NAME="$2"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n "$CONTROLLER" && -n "$TOKEN" ]] || {
-  echo "usage: install-agent.sh --controller URL [--fingerprint HEX] --token TOKEN [--name NAME]" >&2
+[[ -n "$CONTROLLER" && -n "$TOKEN" && -n "$LISTEN_PORTS" ]] || {
+  echo "usage: install-agent.sh --controller URL [--fingerprint HEX] --token TOKEN --listen-ports 51820-51899 [--name NAME]" >&2
   exit 2
 }
 [[ "$(id -u)" == "0" ]] || { echo "run as root" >&2; exit 1; }
@@ -43,7 +44,7 @@ chmod 0755 /usr/local/bin/sdwan-agent.new
 mv /usr/local/bin/sdwan-agent.new /usr/local/bin/sdwan-agent
 
 echo "==> registering with the controller"
-JOIN_ARGS=(--controller "$CONTROLLER" --token "$TOKEN" --name "$NAME")
+JOIN_ARGS=(--controller "$CONTROLLER" --token "$TOKEN" --name "$NAME" --listen-ports "$LISTEN_PORTS")
 [[ -n "$FINGERPRINT" ]] && JOIN_ARGS+=(--fingerprint "$FINGERPRINT")
 /usr/local/bin/sdwan-agent join "${JOIN_ARGS[@]}"
 

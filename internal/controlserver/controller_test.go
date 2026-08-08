@@ -177,3 +177,41 @@ func TestDownLinkDropsOutOfRouting(t *testing.T) {
 		t.Error("routing still uses a fiber whose handshake has gone stale")
 	}
 }
+
+func TestListenerPortRangeIsAllocatedOnlyToListeners(t *testing.T) {
+	ctl, s, id := newTestController(t)
+	if err := s.CreateJoinToken(hashToken("tok-D"), joinTokenTTL); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := ctl.JoinNodeWithPorts("tok-D", "D", "aaD", "53000-53001")
+	if err != nil {
+		t.Fatalf("join D: %v", err)
+	}
+	first, err := ctl.CreateLink(id["A"], d.ID, "198.51.100.4", "")
+	if err != nil {
+		t.Fatalf("first link: %v", err)
+	}
+	second, err := ctl.CreateLink(id["B"], d.ID, "198.51.100.4", "")
+	if err != nil {
+		t.Fatalf("second link: %v", err)
+	}
+	if first.ListenerPort != 53000 || second.ListenerPort != 53001 {
+		t.Fatalf("listener ports = %d,%d; want 53000,53001", first.ListenerPort, second.ListenerPort)
+	}
+	if first.InitiatorPort != 0 || second.InitiatorPort != 0 {
+		t.Fatalf("initiator ports = %d,%d; initiators must use OS-selected ports", first.InitiatorPort, second.InitiatorPort)
+	}
+	if _, err := ctl.CreateLink(id["C"], d.ID, "198.51.100.4", ""); err == nil {
+		t.Fatal("third listener link unexpectedly fit in an exhausted range")
+	}
+}
+
+func TestJoinRejectsInvalidInboundPortRange(t *testing.T) {
+	ctl, s, _ := newTestController(t)
+	if err := s.CreateJoinToken(hashToken("bad-range"), joinTokenTTL); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ctl.JoinNodeWithPorts("bad-range", "D", "aaD", "53002-53001"); err == nil {
+		t.Fatal("reversed port range was accepted")
+	}
+}

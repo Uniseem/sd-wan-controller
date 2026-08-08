@@ -20,13 +20,15 @@ type Store struct{ db *sql.DB }
 // Node is a member of the network. PublicKey arrives from the agent; the
 // matching private key is generated on the node and never leaves it.
 type Node struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Overlay   string    `json:"overlay"` // 10.88.0.7/32
-	PublicKey string    `json:"public_key"`
-	CreatedAt time.Time `json:"created_at"`
-	LastSeen  time.Time `json:"last_seen"`
-	Applied   int64     `json:"applied_version"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Overlay         string    `json:"overlay"` // 10.88.0.7/32
+	PublicKey       string    `json:"public_key"`
+	CreatedAt       time.Time `json:"created_at"`
+	LastSeen        time.Time `json:"last_seen"`
+	Applied         int64     `json:"applied_version"`
+	ListenPortStart int       `json:"listen_port_start"`
+	ListenPortEnd   int       `json:"listen_port_end"`
 }
 
 // Link is one fiber. The initiator/listener roles are frozen at creation: they
@@ -75,7 +77,9 @@ CREATE TABLE IF NOT EXISTS nodes (
   token_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_seen INTEGER NOT NULL DEFAULT 0,
-  applied_version INTEGER NOT NULL DEFAULT 0
+  applied_version INTEGER NOT NULL DEFAULT 0,
+  listen_port_start INTEGER NOT NULL DEFAULT 51820,
+  listen_port_end INTEGER NOT NULL DEFAULT 51899
 );
 CREATE TABLE IF NOT EXISTS links (
   id TEXT PRIMARY KEY,
@@ -124,10 +128,48 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+	// SQLite's CREATE TABLE IF NOT EXISTS deliberately does not alter an older
+	// installation. Keep the small, additive migrations here so upgrading the
+	// controller never makes existing nodes unreadable.
+	if err := ensureColumn(db, "nodes", "listen_port_start", "listen_port_start INTEGER NOT NULL DEFAULT 51820"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "nodes", "listen_port_end", "listen_port_end INTEGER NOT NULL DEFAULT 51899"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func ensureColumn(db *sql.DB, table, column, definition string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return fmt.Errorf("inspect %s schema: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, primaryKey int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &primaryKey); err != nil {
+			return fmt.Errorf("read %s schema: %w", table, err)
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read %s schema: %w", table, err)
+	}
+	if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + definition); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
+	}
+	return nil
+}
 
 // ---------------------------------------------------------------- settings
 
@@ -165,8 +207,8 @@ func (s *Store) GetOr(key, fallback string) string {
 
 func (s *Store) CreateNode(n Node, tokenHash string) error {
 	_, err := s.db.Exec(
-		`INSERT INTO nodes(id,name,overlay,public_key,token_hash,created_at) VALUES(?,?,?,?,?,?)`,
-		n.ID, n.Name, n.Overlay, n.PublicKey, tokenHash, time.Now().Unix())
+		`INSERT INTO nodes(id,name,overlay,public_key,token_hash,created_at,listen_port_start,listen_port_end) VALUES(?,?,?,?,?,?,?,?)`,
+		n.ID, n.Name, n.Overlay, n.PublicKey, tokenHash, time.Now().Unix(), n.ListenPortStart, n.ListenPortEnd)
 	if err != nil {
 		return fmt.Errorf("create node %s: %w", n.Name, err)
 	}
@@ -175,7 +217,7 @@ func (s *Store) CreateNode(n Node, tokenHash string) error {
 
 func (s *Store) Nodes() ([]Node, error) {
 	rows, err := s.db.Query(
-		`SELECT id,name,overlay,public_key,created_at,last_seen,applied_version FROM nodes ORDER BY created_at`)
+		`SELECT id,name,overlay,public_key,created_at,last_seen,applied_version,listen_port_start,listen_port_end FROM nodes ORDER BY created_at`)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
@@ -184,7 +226,7 @@ func (s *Store) Nodes() ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var created, seen int64
-		if err := rows.Scan(&n.ID, &n.Name, &n.Overlay, &n.PublicKey, &created, &seen, &n.Applied); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.Overlay, &n.PublicKey, &created, &seen, &n.Applied, &n.ListenPortStart, &n.ListenPortEnd); err != nil {
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
 		n.CreatedAt = time.Unix(created, 0)
@@ -202,8 +244,8 @@ func (s *Store) NodeByToken(tokenHash string) (Node, error) {
 	var n Node
 	var created, seen int64
 	err := s.db.QueryRow(
-		`SELECT id,name,overlay,public_key,created_at,last_seen,applied_version FROM nodes WHERE token_hash=?`,
-		tokenHash).Scan(&n.ID, &n.Name, &n.Overlay, &n.PublicKey, &created, &seen, &n.Applied)
+		`SELECT id,name,overlay,public_key,created_at,last_seen,applied_version,listen_port_start,listen_port_end FROM nodes WHERE token_hash=?`,
+		tokenHash).Scan(&n.ID, &n.Name, &n.Overlay, &n.PublicKey, &created, &seen, &n.Applied, &n.ListenPortStart, &n.ListenPortEnd)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, ErrNotFound
 	}

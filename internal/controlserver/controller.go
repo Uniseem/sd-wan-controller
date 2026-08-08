@@ -22,7 +22,6 @@ import (
 const (
 	overlayBase   = "10.88.0.0"
 	transportBase = "100.64.0.0"
-	portBase      = 51820
 )
 
 // reportFresh is how long an agent's report is trusted. Liveness itself is the
@@ -189,6 +188,15 @@ func (c *Controller) Compiled() (*compiler.Result, int64, string) {
 
 // JoinNode burns a one-time token and allocates the node's permanent identity.
 func (c *Controller) JoinNode(token, name, publicKey string) (store.Node, string, error) {
+	return c.JoinNodeWithPorts(token, name, publicKey, "51820-51899")
+}
+
+// JoinNodeWithPorts registers a node and its manually chosen inbound UDP range.
+func (c *Controller) JoinNodeWithPorts(token, name, publicKey, listenPorts string) (store.Node, string, error) {
+	portStart, portEnd, err := parsePortRange(listenPorts)
+	if err != nil {
+		return store.Node{}, "", err
+	}
 	if err := c.store.ConsumeJoinToken(hashToken(token)); err != nil {
 		return store.Node{}, "", fmt.Errorf("join token is invalid, expired or already used")
 	}
@@ -208,7 +216,7 @@ func (c *Controller) JoinNode(token, name, publicKey string) (store.Node, string
 	if err != nil {
 		return store.Node{}, "", err
 	}
-	n := store.Node{ID: id, Name: name, Overlay: overlay + "/32", PublicKey: publicKey}
+	n := store.Node{ID: id, Name: name, Overlay: overlay + "/32", PublicKey: publicKey, ListenPortStart: portStart, ListenPortEnd: portEnd}
 	if err := c.store.CreateNode(n, tokenHash); err != nil {
 		return store.Node{}, "", err
 	}
@@ -240,6 +248,23 @@ func (c *Controller) CreateLink(initiator, listener, endpoint, name string) (sto
 			return store.Link{}, fmt.Errorf("these two nodes already have a fiber (%s)", l.ID)
 		}
 	}
+	nodes, err := c.store.Nodes()
+	if err != nil {
+		return store.Link{}, err
+	}
+	var listenerNode *store.Node
+	for i := range nodes {
+		if nodes[i].ID == listener {
+			listenerNode = &nodes[i]
+		}
+	}
+	if listenerNode == nil {
+		return store.Link{}, fmt.Errorf("listener node does not exist")
+	}
+	listenerPort, err := allocateListenerPort(*listenerNode, links)
+	if err != nil {
+		return store.Link{}, err
+	}
 
 	idx, err := c.store.NextCounter("link")
 	if err != nil {
@@ -257,11 +282,9 @@ func (c *Controller) CreateLink(initiator, listener, endpoint, name string) (sto
 	if err != nil {
 		return store.Link{}, err
 	}
-	listenerPort := portBase + (idx-1)*2
-	// The listening port is allocated here, so the operator cannot be expected
-	// to have known it when creating the fiber. Giving only a host is the normal
-	// case; a port is supplied only when a router forwards some other port to
-	// the listener, in which case it is that outside port that must be dialled.
+	// The listening port is selected only from the listener's own manually
+	// declared range. The initiator binds port 0, so its source port is chosen by
+	// the OS and needs no firewall rule or controller-side allocation.
 	if dialPort == 0 {
 		dialPort = listenerPort
 	}
@@ -272,7 +295,7 @@ func (c *Controller) CreateLink(initiator, listener, endpoint, name string) (sto
 		Listener:      listener,
 		Endpoint:      fmt.Sprintf("%s:%d", host, dialPort),
 		ListenerPort:  listenerPort,
-		InitiatorPort: portBase + (idx-1)*2 + 1,
+		InitiatorPort: 0,
 		TransportI:    ti + "/31",
 		TransportL:    tl + "/31",
 	}
@@ -280,6 +303,38 @@ func (c *Controller) CreateLink(initiator, listener, endpoint, name string) (sto
 		return store.Link{}, err
 	}
 	return l, c.Recompile()
+}
+
+func parsePortRange(s string) (int, int, error) {
+	s = strings.TrimSpace(s)
+	startText, endText, hasRange := strings.Cut(s, "-")
+	if !hasRange {
+		endText = startText
+	}
+	start, err := strconv.Atoi(strings.TrimSpace(startText))
+	if err != nil || start < 1 || start > 65535 {
+		return 0, 0, fmt.Errorf("invalid inbound UDP port range %q", s)
+	}
+	end, err := strconv.Atoi(strings.TrimSpace(endText))
+	if err != nil || end < start || end > 65535 {
+		return 0, 0, fmt.Errorf("invalid inbound UDP port range %q", s)
+	}
+	return start, end, nil
+}
+
+func allocateListenerPort(n store.Node, links []store.Link) (int, error) {
+	used := map[int]bool{}
+	for _, l := range links {
+		if l.Listener == n.ID {
+			used[l.ListenerPort] = true
+		}
+	}
+	for p := n.ListenPortStart; p <= n.ListenPortEnd; p++ {
+		if !used[p] {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("listener %s has exhausted its inbound UDP range %d-%d", n.Name, n.ListenPortStart, n.ListenPortEnd)
 }
 
 // RecordReports folds an agent's measurements in. Nothing is recompiled here:

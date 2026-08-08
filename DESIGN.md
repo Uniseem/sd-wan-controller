@@ -87,6 +87,8 @@ v1 的全部数据模型。对比 WireMesh 的 15 个组件，这是刻意的大
 |---|---|
 | **Node** | id, name, overlay /32（永久）, wg 公钥, arch, node_token, last_seen, state |
 | **Link**（光纤） | id, name, initiator_node, listener_node, listener_endpoint(host:port), listener_port, transport /31, state, rtt_ms |
+
+每个节点加入时还声明自己的 **入站 UDP 端口或范围**（例如 `51820-51899`）。控制器为“监听方”创建光纤时，只从该节点的范围内分配一个未使用端口；“发起方”绑定 UDP `0`，由操作系统分配动态源端口。因此防火墙只需要允许本机声明范围内的入站 UDP，出站不需要固定端口或额外配置。
 | **Route** | (node, dst_node) → link_id, origin ∈ {auto, pinned} |
 | **Snapshot** | version, 编译产物, created_at |
 

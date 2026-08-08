@@ -7,9 +7,10 @@ import "github.com/FengYuchen1314/sd-wan/internal/state"
 // JoinRequest is sent once, by a brand-new node, carrying the one-time token
 // from the console's install command.
 type JoinRequest struct {
-	Token     string `json:"token"`
-	Name      string `json:"name"`
-	PublicKey string `json:"public_key"` // hex; the private half never leaves the node
+	Token       string `json:"token"`
+	Name        string `json:"name"`
+	PublicKey   string `json:"public_key"`   // hex; the private half never leaves the node
+	ListenPorts string `json:"listen_ports"` // e.g. "51820-51899", reserved for inbound fibers
 }
 
 type JoinResponse struct {
