@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sd-wan console</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbfd; --panel: #fff; --line: #e3e3e8; --ink: #16161a;
+    --muted: #6b6b76; --accent: #2f6df6; --up: #17914b; --down: #c8392b;
+    --pin: #a4560b; --code: #f3f3f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111114; --panel: #191920; --line: #2c2c36; --ink: #ececf1;
+      --muted: #9a9aa6; --accent: #6d9bff; --up: #40c47a; --down: #ff6f5e;
+      --pin: #e0a054; --code: #22222b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+  .grow { flex: 1; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  section h2 { font-size: 13px; margin: 0 0 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  button { font: inherit; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:hover { filter: brightness(1.06); }
+  button.danger { color: var(--down); }
+  input, select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  .scroll { overflow-x: auto; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+  .pill.up { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--up); }
+  .pill.down { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down); }
+  .pill.pinned { background: color-mix(in srgb, var(--pin) 18%, transparent); color: var(--pin); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); }
+  pre { background: var(--code); padding: 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0 0; }
+  .banner { padding: 10px 14px; border-radius: 8px; background: color-mix(in srgb, var(--down) 14%, transparent); color: var(--down); font-weight: 500; }
+  #login { max-width: 340px; margin: 15vh auto; }
+  .hide { display: none !important; }
+  svg { width: 100%; height: 340px; display: block; }
+  .lbl { font-size: 11px; fill: var(--muted); }
+  .nname { font-size: 12px; font-weight: 650; fill: var(--ink); }
+  select.pinned { border-color: var(--pin); color: var(--pin); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <section>
+    <h2>sd-wan console</h2>
+    <div class="row">
+      <input id="pw" type="password" placeholder="admin password" style="flex:1" autofocus>
+      <button class="primary" onclick="login()">Sign in</button>
+    </div>
+    <p id="loginErr" class="muted" style="margin:10px 0 0"></p>
+  </section>
+</div>
+
+<div id="app" class="hide">
+  <header>
+    <h1>sd-wan</h1>
+    <span class="muted mono" id="ver"></span>
+    <span class="grow"></span>
+    <button onclick="newToken()">Add node</button>
+    <button onclick="logout()">Sign out</button>
+  </header>
+
+  <main>
+    <div id="problem" class="banner hide"></div>
+    <div id="joinBox" class="hide"></div>
+
+    <section>
+      <h2>Topology</h2>
+      <svg id="graph" viewBox="0 0 900 340" preserveAspectRatio="xMidYMid meet"></svg>
+      <p class="muted" style="margin:4px 0 0">
+        Each line is one WireGuard fiber, labelled with its measured round trip.
+        Fibers carry packets; the routing decision is made separately, below.
+      </p>
+    </section>
+
+    <section>
+      <h2>Nodes</h2>
+      <div class="scroll"><table id="nodes"></table></div>
+    </section>
+
+    <section>
+      <h2>Fibers</h2>
+      <div class="scroll"><table id="links"></table></div>
+      <div class="row" style="margin-top:14px">
+        <select id="li"></select>
+        <span class="muted">dials</span>
+        <select id="ll"></select>
+        <span class="muted">at</span>
+        <input id="lep" placeholder="host the initiator can reach the listener at" size="38">
+        <button class="primary" onclick="addLink()">Add fiber</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0">
+        &ldquo;Seen at&rdquo; is where the listener actually observes the initiator. Across NAT
+        it differs from the dialled address, because the initiator's gateway rewrote it and
+        WireGuard learned the new one from the handshake &mdash; that difference is the first
+        thing to look at when a fiber will not come up.<br>
+        Give just a host: the listening port is allocated with the fiber, and appears in
+        &ldquo;Dialled&rdquo; once it exists. Add <code>:port</code> only when a router forwards some
+        other port to the listener.<br>
+        Only the initiator dials, so only the listener's address has to be reachable &mdash;
+        a node behind NAT can always be the initiator and needs no port forwarding.
+        The endpoint belongs to this fiber, not to the node: the same machine may be
+        reached at a LAN address from one peer and a public address from another.
+      </p>
+    </section>
+
+    <section>
+      <h2>Routing &mdash; next hop per node and destination</h2>
+      <div class="scroll"><table id="routes"></table></div>
+      <p class="muted" style="margin:10px 0 0">
+        Left unset, each next hop follows the lowest measured latency. Choosing one
+        pins it: the controller rejects any choice that would create a forwarding
+        loop, and applying it replaces a route on that node without disturbing a
+        single tunnel. Directions are independent, so paths may be asymmetric.
+      </p>
+    </section>
+  </main>
+</div>
+
+<script>
+let S = null;
+
+async function call(method, path, body) {
+  const r = await fetch(path, {
+    method,
+    headers: body ? {'Content-Type': 'application/json'} : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = {error: text}; }
+  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  return data;
+}
+
+async function login() {
+  const err = document.getElementById('loginErr');
+  err.textContent = '';
+  try {
+    await call('POST', '/api/admin/login', {password: document.getElementById('pw').value});
+    document.getElementById('login').classList.add('hide');
+    document.getElementById('app').classList.remove('hide');
+    refresh();
+    setInterval(refresh, 3000);
+  } catch (e) { err.textContent = e.message; }
+}
+
+async function logout() { await call('POST', '/api/admin/logout'); location.reload(); }
+
+async function refresh() {
+  try { S = await call('GET', '/api/admin/state'); } catch { return; }
+  document.getElementById('ver').textContent = 'config v' + S.version;
+  const p = document.getElementById('problem');
+  if (S.problem) { p.textContent = 'Routing not published: ' + S.problem; p.classList.remove('hide'); }
+  else p.classList.add('hide');
+  drawGraph(); drawNodes(); drawLinks(); drawRoutes();
+}
+
+const nodes = () => S.nodes || [];
+const links = () => S.links || [];
+const nodeName = id => (nodes().find(n => n.id === id) || {}).name || id;
+const linkLabel = l => l.name || l.id;
+
+// ---- topology ----------------------------------------------------------
+function drawGraph() {
+  const g = document.getElementById('graph'), ns = nodes();
+  g.innerHTML = '';
+  if (!ns.length) return;
+  const cx = 450, cy = 170, r = Math.min(130, 40 + ns.length * 16);
+  const pos = {};
+  ns.forEach((n, i) => {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / ns.length;
+    pos[n.id] = {x: cx + r * Math.cos(a), y: cy + r * Math.sin(a)};
+  });
+  const el = (t, at) => { const e = document.createElementNS('http://www.w3.org/2000/svg', t);
+    for (const k in at) e.setAttribute(k, at[k]); return e; };
+
+  for (const l of links()) {
+    const a = pos[l.initiator], b = pos[l.listener];
+    if (!a || !b) continue;
+    g.appendChild(el('line', {x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+      stroke: l.up ? 'var(--up)' : 'var(--down)', 'stroke-width': l.up ? 2 : 1.5,
+      'stroke-dasharray': l.up ? '' : '5 4'}));
+    const t = el('text', {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 5, 'text-anchor': 'middle', class: 'lbl'});
+    t.textContent = l.up ? l.rtt_ms.toFixed(1) + ' ms' : 'down';
+    g.appendChild(t);
+  }
+  for (const n of ns) {
+    const p = pos[n.id];
+    g.appendChild(el('circle', {cx: p.x, cy: p.y, r: 22, fill: 'var(--panel)',
+      stroke: n.online ? 'var(--accent)' : 'var(--muted)', 'stroke-width': 2}));
+    const t1 = el('text', {x: p.x, y: p.y + 4, 'text-anchor': 'middle', class: 'nname'});
+    t1.textContent = n.name.slice(0, 6);
+    g.appendChild(t1);
+    const t2 = el('text', {x: p.x, y: p.y + 38, 'text-anchor': 'middle', class: 'lbl'});
+    t2.textContent = n.overlay.replace('/32', '');
+    g.appendChild(t2);
+  }
+}
+
+// ---- tables ------------------------------------------------------------
+function drawNodes() {
+  const rows = nodes().map(n => `<tr>
+    <td><b>${esc(n.name)}</b></td>
+    <td class="mono">${esc(n.overlay)}</td>
+    <td><span class="pill ${n.online ? 'up' : 'down'}">${n.online ? 'online' : 'offline'}</span></td>
+    <td class="mono muted">v${n.applied_version}</td>
+    <td class="mono muted">${esc(n.id)}</td>
+    <td><button class="danger" onclick="delNode('${n.id}')">Remove</button></td></tr>`).join('');
+  document.getElementById('nodes').innerHTML =
+    `<tr><th>Name</th><th>Overlay</th><th>State</th><th>Applied</th><th>ID</th><th></th></tr>` +
+    (rows || `<tr><td colspan="6" class="muted">No nodes yet &mdash; use “Add node”.</td></tr>`);
+
+  const opts = nodes().map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('');
+  for (const id of ['li', 'll']) {
+    const sel = document.getElementById(id), keep = sel.value;
+    sel.innerHTML = opts;
+    if (keep) sel.value = keep;
+  }
+}
+
+function drawLinks() {
+  const rows = links().map(l => `<tr>
+    <td class="mono">${esc(linkLabel(l))}</td>
+    <td>${esc(nodeName(l.initiator))} <span class="muted">&rarr;</span> ${esc(nodeName(l.listener))}</td>
+    <td class="mono">${esc(l.endpoint)}</td>
+    <td class="mono ${l.observed_endpoint && !l.observed_endpoint.startsWith(l.endpoint.split(':')[0]) ? '' : 'muted'}">${esc(l.observed_endpoint || '—')}</td>
+    <td><span class="pill ${l.up ? 'up' : 'down'}">${l.up ? l.rtt_ms.toFixed(1) + ' ms' : 'down'}</span></td>
+    <td><button class="danger" onclick="delLink('${l.id}')">Remove</button></td></tr>`).join('');
+  document.getElementById('links').innerHTML =
+    `<tr><th>Fiber</th><th>Initiator &rarr; listener</th><th>Dialled</th><th>Seen at</th><th>RTT</th><th></th></tr>` +
+    (rows || `<tr><td colspan="6" class="muted">No fibers yet. Add one between two nodes that can reach each other.</td></tr>`);
+}
+
+function drawRoutes() {
+  const ns = nodes();
+  if (ns.length < 2) { document.getElementById('routes').innerHTML =
+    `<tr><td class="muted">Two nodes and a fiber between them are needed before there is anything to route.</td></tr>`; return; }
+
+  const pinOf = (a, b) => (S.pins || []).find(p => p.node_id === a && p.dst_id === b);
+  let html = `<tr><th>from \\ to</th>` + ns.map(n => `<th>${esc(n.name)}</th>`).join('') + `</tr>`;
+  for (const from of ns) {
+    html += `<tr><th>${esc(from.name)}</th>`;
+    for (const to of ns) {
+      if (from.id === to.id) { html += `<td class="muted">&mdash;</td>`; continue; }
+      const cur = ((S.next_hop || {})[from.id] || {})[to.id];
+      const cost = ((S.cost || {})[from.id] || {})[to.id];
+      const pin = pinOf(from.id, to.id);
+      const choices = links().filter(l => l.initiator === from.id || l.listener === from.id);
+      const opts = [`<option value="">auto</option>`].concat(choices.map(l =>
+        `<option value="${l.id}" ${pin && pin.link_id === l.id ? 'selected' : ''}>via ${esc(nodeName(l.initiator === from.id ? l.listener : l.initiator))}</option>`)).join('');
+      html += `<td>
+        <select class="${pin ? 'pinned' : ''}" onchange="setPin('${from.id}','${to.id}',this.value)">${opts}</select>
+        <div class="lbl muted mono">${cur ? esc(nodeName(hopPeer(from.id, cur))) + ' · ' + (cost != null ? cost.toFixed(1) + 'ms' : '') : 'unreachable'}</div>
+      </td>`;
+    }
+    html += `</tr>`;
+  }
+  document.getElementById('routes').innerHTML = html;
+}
+
+function hopPeer(nodeId, linkId) {
+  const l = links().find(x => x.id === linkId);
+  if (!l) return linkId;
+  return l.initiator === nodeId ? l.listener : l.initiator;
+}
+
+// ---- actions -----------------------------------------------------------
+async function newToken() {
+  try {
+    const t = await call('POST', '/api/admin/join-token');
+    document.getElementById('joinBox').innerHTML =
+      `<section><h2>Run this on the new node</h2>
+       <p class="muted">Valid once, for 15 minutes. Replace NODE_NAME.</p>
+       <pre class="mono">${esc(t.command)}</pre></section>`;
+    document.getElementById('joinBox').classList.remove('hide');
+  } catch (e) { alert(e.message); }
+}
+
+async function addLink() {
+  try {
+    await call('POST', '/api/admin/links', {
+      initiator: document.getElementById('li').value,
+      listener: document.getElementById('ll').value,
+      endpoint: document.getElementById('lep').value.trim(),
+    });
+    document.getElementById('lep').value = '';
+    refresh();
+  } catch (e) { alert(e.message); }
+}
+
+async function delLink(id) {
+  if (!confirm('Remove this fiber? Traffic using it will be rerouted.')) return;
+  try { await call('DELETE', '/api/admin/links/' + id); refresh(); } catch (e) { alert(e.message); }
+}
+
+async function delNode(id) {
+  if (!confirm('Remove this node and all of its fibers?')) return;
+  try { await call('DELETE', '/api/admin/nodes/' + id); refresh(); } catch (e) { alert(e.message); }
+}
+
+async function setPin(node, dst, link) {
+  try { await call('POST', '/api/admin/pins', {node_id: node, dst_id: dst, link_id: link}); }
+  catch (e) { alert(e.message); }
+  refresh();
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+
+// A live session means the console can go straight in on reload.
+call('GET', '/api/admin/state').then(() => {
+  document.getElementById('login').classList.add('hide');
+  document.getElementById('app').classList.remove('hide');
+  refresh();
+  setInterval(refresh, 3000);
+}).catch(() => {});
+</script>
+</body>
+</html>
